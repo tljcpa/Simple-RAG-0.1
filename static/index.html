@@ -1,0 +1,257 @@
+﻿<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple-RAG 知识库</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f8fafc;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            margin: 0;
+            padding: 20px;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            margin-top: 0;
+            color: var(--primary);
+            border-bottom: 2px solid #e2e8f0;
+            padding-bottom: 10px;
+        }
+
+        .section {
+            margin-bottom: 30px;
+        }
+
+        .btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+            .btn:hover {
+                opacity: 0.9;
+            }
+
+            .btn:disabled {
+                background: #94a3b8;
+                cursor: not-allowed;
+            }
+
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            box-sizing: border-box;
+        }
+
+        #chat-history {
+            min-height: 200px;
+            max-height: 500px;
+            overflow-y: auto;
+            border: 1px solid #e2e8f0;
+            padding: 15px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            background: #fafafa;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 10px;
+            border-radius: 6px;
+            line-height: 1.5;
+        }
+
+        .user-msg {
+            background: #e0f2fe;
+            color: #0369a1;
+            text-align: right;
+            margin-left: 20%;
+        }
+
+        .ai-msg {
+            background: #f1f5f9;
+            color: #334155;
+            margin-right: 20%;
+        }
+
+        .context-box {
+            font-size: 0.85em;
+            color: #64748b;
+            margin-top: 5px;
+            border-top: 1px dashed #cbd5e1;
+            padding-top: 5px;
+            background: #fff;
+            padding: 5px;
+            border-radius: 4px;
+        }
+
+        .toast {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 10px 20px;
+            background: #22c55e;
+            color: white;
+            border-radius: 6px;
+            display: none;
+            animation: slideIn 0.3s;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateX(100%);
+            }
+
+            to {
+                transform: translateX(0);
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📚 Simple-RAG 本地知识库</h1>
+
+        <div class="section">
+            <h3>📂 步骤1：上传 TXT 文档</h3>
+            <div style="display: flex; gap: 10px;">
+                <input type="file" id="file-input" accept=".txt">
+                <button class="btn" onclick="uploadFile()" id="upload-btn">上传并学习</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>💬 步骤2：开始提问</h3>
+            <div id="chat-history">
+                <div style="text-align: center; color: #94a3b8; margin-top: 50px;">
+                    还没有消息，请上传文档后提问...
+                </div>
+            </div>
+            <div style="display: flex; gap: 10px;">
+                <input type="text" id="query-input" placeholder="请输入关于文档的问题..." onkeypress="if(event.key==='Enter') sendQuery()">
+                <button class="btn" onclick="sendQuery()" id="send-btn">发送</button>
+            </div>
+        </div>
+    </div>
+    <div id="toast" class="toast">操作成功</div>
+
+    <script>
+        const API_URL = '/api';
+
+        async function uploadFile() {
+            const input = document.getElementById('file-input');
+            const btn = document.getElementById('upload-btn');
+            if (!input.files[0]) return alert("请先选择一个 TXT 文件");
+
+            const formData = new FormData();
+            formData.append('file', input.files[0]);
+
+            btn.disabled = true;
+            btn.innerText = "处理中(请看后台日志)...";
+
+            try {
+                const res = await fetch(`${API_URL}/upload`, { method: 'POST', body: formData });
+                const data = await res.json();
+                if (res.ok) {
+                    showToast(`上传成功！AI 学习了 ${data.chunks_added} 个片段`);
+                    input.value = '';
+                } else {
+                    alert('上传失败: ' + data.detail);
+                }
+            } catch (e) {
+                alert('网络错误，请检查后台是否运行');
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "上传并学习";
+            }
+        }
+
+        async function sendQuery() {
+            const input = document.getElementById('query-input');
+            const history = document.getElementById('chat-history');
+            const btn = document.getElementById('send-btn');
+            const text = input.value.trim();
+            if (!text) return;
+
+            // 清除初始提示
+            if (history.children.length === 1 && history.children[0].style.textAlign === 'center') {
+                history.innerHTML = '';
+            }
+
+            // 用户消息
+            appendMsg('user', `<strong>我:</strong> ${text}`);
+            input.value = '';
+            btn.disabled = true;
+
+            // AI 思考中
+            const loadingId = 'loading-' + Date.now();
+            history.innerHTML += `<div id="${loadingId}" class="message ai-msg">🤖 思考中...</div>`;
+            history.scrollTop = history.scrollHeight;
+
+            try {
+                const res = await fetch(`${API_URL}/chat`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ query: text })
+                });
+                const data = await res.json();
+
+                document.getElementById(loadingId).remove();
+                if (res.ok) {
+                    let html = `<strong>AI:</strong> ${data.answer}`;
+                    // 如果有参考资料，显示出来
+                    if (data.contexts && data.contexts.length > 0) {
+                        html += `<div class="context-box"><strong>📚 参考片段:</strong><br>${data.contexts[0].substring(0, 100)}...</div>`;
+                    }
+                    appendMsg('ai', html);
+                } else {
+                    appendMsg('ai', '❌ 错误: ' + data.detail);
+                }
+            } catch (e) {
+                document.getElementById(loadingId).remove();
+                appendMsg('ai', '❌ 网络连接失败');
+            } finally {
+                btn.disabled = false;
+                history.scrollTop = history.scrollHeight;
+            }
+        }
+
+        function appendMsg(role, html) {
+            const div = document.createElement('div');
+            div.className = `message ${role}-msg`;
+            div.innerHTML = html;
+            document.getElementById('chat-history').appendChild(div);
+        }
+
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.innerText = msg;
+            t.style.display = 'block';
+            setTimeout(() => t.style.display = 'none', 3000);
+        }
+    </script>
+</body>
+</html>
