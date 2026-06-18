@@ -120,6 +120,37 @@
             animation: slideIn 0.3s;
         }
 
+        .doc-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 10px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+            .doc-row:last-child {
+                border-bottom: none;
+            }
+
+        .doc-meta {
+            font-size: 0.8em;
+            color: #64748b;
+        }
+
+        .btn-del {
+            background: #ef4444;
+            color: white;
+            border: none;
+            padding: 5px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.85em;
+        }
+
+            .btn-del:hover {
+                opacity: 0.9;
+            }
+
         @keyframes slideIn {
             from {
                 transform: translateX(100%);
@@ -144,6 +175,13 @@
         </div>
 
         <div class="section">
+            <h3>📑 已上传文档</h3>
+            <div id="doc-list" style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px;">
+                <div style="color: #94a3b8;">加载中...</div>
+            </div>
+        </div>
+
+        <div class="section">
             <h3>💬 步骤2：开始提问</h3>
             <div id="chat-history">
                 <div style="text-align: center; color: #94a3b8; margin-top: 50px;">
@@ -161,6 +199,68 @@
     <script>
         const API_URL = '/api';
 
+        // 页面加载完先拉一次文档列表
+        window.addEventListener('DOMContentLoaded', loadDocuments);
+
+        // 拉取已上传文档列表并渲染
+        async function loadDocuments() {
+            const box = document.getElementById('doc-list');
+            try {
+                const res = await fetch(`${API_URL}/documents`);
+                const data = await res.json();
+                const docs = data.documents;
+
+                if (!docs || docs.length === 0) {
+                    box.innerHTML = '<div style="color: #94a3b8;">暂无文档</div>';
+                    return;
+                }
+
+                let html = '';
+                for (const doc of docs) {
+                    // hash 太长，只显示前 8 位
+                    const shortHash = doc.hash.substring(0, 8);
+                    // 用 encodeURIComponent 转义文件名，避免特殊字符破坏属性
+                    const safeName = encodeURIComponent(doc.filename);
+                    html += `
+                        <div class="doc-row">
+                            <div>
+                                <div><strong>${doc.filename}</strong></div>
+                                <div class="doc-meta">
+                                    上传时间: ${doc.upload_time} ·
+                                    片段数: ${doc.chunk_count} ·
+                                    hash: ${shortHash}
+                                </div>
+                            </div>
+                            <button class="btn-del" onclick="deleteDoc('${safeName}')">删除</button>
+                        </div>`;
+                }
+                box.innerHTML = html;
+            } catch (e) {
+                box.innerHTML = '<div style="color: #ef4444;">加载文档列表失败</div>';
+            }
+        }
+
+        // 删除指定文档
+        async function deleteDoc(encodedName) {
+            const filename = decodeURIComponent(encodedName);
+            if (!confirm(`确定删除文档 "${filename}" 吗？此操作会同时删除它的向量。`)) return;
+
+            try {
+                const res = await fetch(`${API_URL}/documents/${encodeURIComponent(filename)}`, {
+                    method: 'DELETE'
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    showToast(`已删除：${filename}`);
+                    loadDocuments();
+                } else {
+                    alert('删除失败: ' + data.detail);
+                }
+            } catch (e) {
+                alert('网络错误，请检查后台是否运行');
+            }
+        }
+
         async function uploadFile() {
             const input = document.getElementById('file-input');
             const btn = document.getElementById('upload-btn');
@@ -176,8 +276,15 @@
                 const res = await fetch(`${API_URL}/upload`, { method: 'POST', body: formData });
                 const data = await res.json();
                 if (res.ok) {
-                    showToast(`上传成功！AI 学习了 ${data.chunks_added} 个片段`);
+                    if (data.status === 'duplicate') {
+                        // 内容重复，没有重复入库
+                        showToast(data.message);
+                    } else {
+                        showToast(`上传成功！AI 学习了 ${data.chunks_added} 个片段`);
+                    }
                     input.value = '';
+                    // 刷新文档列表
+                    loadDocuments();
                 } else {
                     alert('上传失败: ' + data.detail);
                 }
