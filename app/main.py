@@ -57,12 +57,25 @@ async def upload_file(file: UploadFile = File(...)):
         if not decoded:
             raise HTTPException(400, "Encoding Error: Use UTF-8 or GBK.")
             
+        # 先做去重判断：如果内容 hash 已存在，直接返回 duplicate，不写盘也不入库
+        result = engine.add_document(file.filename, text)
+
+        if result["status"] == "duplicate":
+            # 重复文件不重复入库，提示命中的是哪个已有文档
+            return {
+                "status": "duplicate",
+                "chunks_added": 0,
+                "message": f"内容重复，已存在文档：{result['filename']}"
+            }
+
+        # 非重复才把原始文件写到磁盘
         with open(save_path, "w", encoding="utf-8") as f:
             f.write(text)
-            
-        count = engine.add_document(file.filename, text)
-        return {"status": "success", "chunks_added": count}
-        
+
+        return {"status": "success", "chunks_added": result["chunks_added"]}
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Upload failed: {e}")
         raise HTTPException(500, str(e))
@@ -75,11 +88,25 @@ async def chat(req: ChatRequest):
     result = engine.chat(req.query)
     return ChatResponse(answer=result['answer'], contexts=result['contexts'])
 
+@app.get("/api/documents")
+async def list_documents():
+    # 返回已上传文档列表（文件名、上传时间、片段数、内容 hash）
+    return {"documents": engine.list_documents()}
+
+@app.delete("/api/documents/{filename}")
+async def delete_document(filename: str):
+    # 删除指定文档及其向量
+    ok = engine.delete_document(filename)
+    if not ok:
+        raise HTTPException(404, "Document not found")
+    return {"status": "success", "deleted": filename}
+
 @app.get("/api/health")
 async def health():
     return {
-        "status": "ok", 
-        "docs_count": len(engine.chunks) if engine.chunks else 0
+        "status": "ok",
+        "docs_count": len(engine.chunks) if engine.chunks else 0,
+        "documents_count": len(engine.documents)
     }
 
 if __name__ == "__main__":
